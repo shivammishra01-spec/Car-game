@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Turbo Dash — Car Racing Game</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width:100%; height:100%; overflow:hidden;
+    background:#0d0f1a;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    touch-action:none;
+    user-select:none;
+  }
+  #wrap {
+    position:relative;
+    width:100vw; height:100vh;
+    display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(ellipse at center, #1b2038 0%, #05060c 100%);
+  }
+  canvas {
+    display:block;
+    background:#2b2f3a;
+    box-shadow:0 0 40px rgba(0,0,0,0.6);
+    max-width:100%;
+    max-height:100%;
+  }
+
+  /* HUD */
+  #hud {
+    position:absolute; top:14px; left:14px; right:14px;
+    display:flex; justify-content:space-between; align-items:flex-start;
+    pointer-events:none; z-index:5;
+  }
+  .hud-box {
+    background:rgba(10,12,20,0.55);
+    border:1px solid rgba(255,255,255,0.12);
+    border-radius:10px;
+    padding:8px 14px;
+    color:#fff;
+    font-weight:600;
+    letter-spacing:0.5px;
+    backdrop-filter: blur(4px);
+  }
+  #score { font-size:18px; color:#ffd94a; }
+  #speed { font-size:14px; color:#7fd4ff; margin-top:6px; }
+  #best { font-size:12px; color:#9aa4c0; margin-top:2px; }
+
+  /* Title / overlay screens */
+  .overlay {
+    position:absolute; inset:0;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    background:rgba(5,6,12,0.85);
+    color:#fff; text-align:center; z-index:20;
+    padding:20px;
+  }
+  .overlay h1 {
+    font-size:clamp(28px, 6vw, 48px);
+    background:linear-gradient(90deg,#ff5e5e,#ffd94a,#7fd4ff);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    margin-bottom:10px;
+    letter-spacing:2px;
+  }
+  .overlay p { color:#c3c8dd; margin:6px 0; font-size:clamp(13px,3vw,16px); max-width:420px; }
+  .btn {
+    margin-top:22px;
+    padding:14px 38px;
+    font-size:18px;
+    font-weight:700;
+    border:none;
+    border-radius:30px;
+    background:linear-gradient(90deg,#ff5e5e,#ff8f5e);
+    color:#fff;
+    cursor:pointer;
+    box-shadow:0 6px 18px rgba(255,94,94,0.4);
+    transition:transform .15s ease;
+  }
+  .btn:active { transform:scale(0.94); }
+  .hint { margin-top:18px; font-size:12px; color:#7a8099; }
+  .hidden { display:none !important; }
+
+  /* Touch controls */
+  #controls {
+    position:absolute; bottom:0; left:0; right:0;
+    display:flex; justify-content:space-between; align-items:flex-end;
+    padding:18px; z-index:10; pointer-events:none;
+  }
+  .ctrl-side { display:flex; gap:14px; pointer-events:auto; }
+  .ctrl-btn {
+    width:68px; height:68px;
+    border-radius:50%;
+    background:rgba(255,255,255,0.08);
+    border:2px solid rgba(255,255,255,0.25);
+    color:#fff;
+    font-size:28px;
+    display:flex; align-items:center; justify-content:center;
+    backdrop-filter: blur(3px);
+    touch-action:none;
+  }
+  .ctrl-btn:active, .ctrl-btn.active {
+    background:rgba(255,217,74,0.35);
+    border-color:#ffd94a;
+  }
+  #gasBtn {
+    width:86px; height:86px;
+    font-size:16px;
+    font-weight:700;
+    background:rgba(127,212,255,0.15);
+    border-color:rgba(127,212,255,0.4);
+  }
+  #gasBtn.active { background:rgba(127,212,255,0.45); border-color:#7fd4ff; }
+
+  @media (min-width: 900px) {
+    #controls { display:none; }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+
+  <div id="hud">
+    <div class="hud-box">
+      <div id="score">Score: 0</div>
+      <div id="speed">Speed: 0 km/h</div>
+    </div>
+    <div class="hud-box">
+      <div id="best">Best: 0</div>
+    </div>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="startScreen" class="overlay">
+    <h1>🏎️ TURBO DASH</h1>
+    <p>Dodge oncoming traffic, grab fuel boosts, and survive as long as you can. Speed increases the longer you last!</p>
+    <button class="btn" id="startBtn">Start Race</button>
+    <div class="hint">Desktop: Arrow Keys / A D — Space to boost<br>Mobile: Use the on-screen controller</div>
+  </div>
+
+  <!-- Game Over Screen -->
+  <div id="gameOverScreen" class="overlay hidden">
+    <h1>💥 CRASHED</h1>
+    <p id="finalScoreText">Score: 0</p>
+    <button class="btn" id="restartBtn">Race Again</button>
+  </div>
+
+  <!-- Touch controls -->
+  <div id="controls">
+    <div class="ctrl-side">
+      <div class="ctrl-btn" id="leftBtn">◀</div>
+      <div class="ctrl-btn" id="rightBtn">▶</div>
+    </div>
+    <div class="ctrl-side">
+      <div class="ctrl-btn" id="gasBtn">BOOST</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const startScreen = document.getElementById('startScreen');
+  const gameOverScreen = document.getElementById('gameOverScreen');
+  const startBtn = document.getElementById('startBtn');
+  const restartBtn = document.getElementById('restartBtn');
+  const scoreEl = document.getElementById('score');
+  const speedEl = document.getElementById('speed');
+  const bestEl = document.getElementById('best');
+  const finalScoreText = document.getElementById('finalScoreText');
+  const leftBtn = document.getElementById('leftBtn');
+  const rightBtn = document.getElementById('rightBtn');
+  const gasBtn = document.getElementById('gasBtn');
+
+  // ---------- Responsive canvas sizing ----------
+  let W, H, ROAD_LEFT, ROAD_RIGHT, LANES = 3, LANE_W;
+  function resize(){
+    const wrapW = window.innerWidth;
+    const wrapH = window.innerHeight;
+    // Keep a portrait-ish road aspect, capped by screen
+    let targetW = Math.min(480, wrapW * 0.98);
+    let targetH = Math.min(wrapH * 0.98, targetW * 1.7);
+    if (targetH > wrapH * 0.98) {
+      targetH = wrapH * 0.98;
+      targetW = targetH / 1.7;
+    }
+    // wide screens: allow wider road
+    if (wrapW > 900) {
+      targetH = Math.min(wrapH*0.92, 800);
+      targetW = Math.min(520, wrapW*0.4);
+    }
+    canvas.width = Math.floor(targetW);
+    canvas.height = Math.floor(targetH);
+    W = canvas.width; H = canvas.height;
+    ROAD_LEFT = W * 0.08;
+    ROAD_RIGHT = W * 0.92;
+    LANE_W = (ROAD_RIGHT - ROAD_LEFT) / LANES;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- Game state ----------
+  let running = false;
+  let score = 0;
+  let best = parseInt(localStorage.getItem('turboDashBest') || '0', 10);
+  bestEl.textContent = 'Best: ' + best;
+
+  let baseSpeed = 4;
+  let speed = baseSpeed;
+  let boosting = false;
+  let roadOffset = 0;
+
+  const player = {
+    lane: 1,
+    x: 0, y: 0,
+    w: 0, h: 0,
+    targetX: 0
+  };
+
+  function laneX(laneIndex){
+    return ROAD_LEFT + LANE_W * laneIndex + LANE_W/2;
+  }
+
+  function initPlayer(){
+    player.w = LANE_W * 0.55;
+    player.h = player.w * 1.7;
+    player.lane = 1;
+    player.x = laneX(player.lane);
+    player.targetX = player.x;
+    player.y = H - player.h - 30;
+  }
+  initPlayer();
+
+  let obstacles = [];
+  let particles = [];
+  let spawnTimer = 0;
+  let spawnInterval = 70;
+
+  function resetGame(){
+    score = 0;
+    speed = baseSpeed;
+    obstacles = [];
+    particles = [];
+    spawnTimer = 0;
+    spawnInterval = 70;
+    initPlayer();
+    updateHUD();
+  }
+
+  function updateHUD(){
+    scoreEl.textContent = 'Score: ' + Math.floor(score);
+    speedEl.textContent = 'Speed: ' + Math.floor(speed * 22) + ' km/h';
+  }
+
+  // ---------- Input ----------
+  let keys = {};
+  window.addEventListener('keydown', (e)=>{
+    keys[e.key] = true;
+    if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault();
+    if (!running && (e.key === 'Enter' || e.key === ' ')) startGame();
+  }, {passive:false});
+  window.addEventListener('keyup', (e)=>{ keys[e.key] = false; });
+
+  function moveLeft(){
+    if (player.lane > 0){ player.lane--; player.targetX = laneX(player.lane); }
+  }
+  function moveRight(){
+    if (player.lane < LANES-1){ player.lane++; player.targetX = laneX(player.lane); }
+  }
+
+  let leftHeld=false, rightHeld=false, gasHeld=false;
+  function bindBtn(el, onDown, onUp){
+    el.addEventListener('touchstart', (e)=>{ e.preventDefault(); onDown(); el.classList.add('active'); }, {passive:false});
+    el.addEventListener('touchend', (e)=>{ e.preventDefault(); onUp(); el.classList.remove('active'); }, {passive:false});
+    el.addEventListener('mousedown', (e)=>{ onDown(); el.classList.add('active'); });
+    el.addEventListener('mouseup', (e)=>{ onUp(); el.classList.remove('active'); });
+    el.addEventListener('mouseleave', (e)=>{ onUp(); el.classList.remove('active'); });
+  }
+  bindBtn(leftBtn, ()=>{ leftHeld=true; }, ()=>{ leftHeld=false; });
+  bindBtn(rightBtn, ()=>{ rightHeld=true; }, ()=>{ rightHeld=false; });
+  bindBtn(gasBtn, ()=>{ gasHeld=true; }, ()=>{ gasHeld=false; });
+
+  let laneChangeCooldown = 0;
+
+  // Swipe support on canvas
+  let touchStartX = null;
+  canvas.addEventListener('touchstart', (e)=>{
+    touchStartX = e.touches[0].clientX;
+  }, {passive:true});
+  canvas.addEventListener('touchend', (e)=>{
+    if (touchStartX === null) return;
+    const dx = e.changedTouches[0].clientX - touchStartX;
+    if (Math.abs(dx) > 30){
+      if (dx > 0) moveRight(); else moveLeft();
+    }
+    touchStartX = null;
+  }, {passive:true});
+
+  // ---------- Obstacles ----------
+  function spawnObstacle(){
+    const lane = Math.floor(Math.random()*LANES);
+    const isFuel = Math.random() < 0.12;
+    const w = LANE_W * 0.55;
+    const h = w * (isFuel ? 1.2 : 1.7);
+    obstacles.push({
+      lane, x: laneX(lane), y: -h - 10, w, h,
+      type: isFuel ? 'fuel' : 'car',
+      color: isFuel ? '#4ade80' : ['#ff5e5e','#ffd94a','#7fd4ff','#c77dff'][Math.floor(Math.random()*4)]
+    });
+  }
+
+  function rectsOverlap(a, b){
+    return Math.abs(a.x - b.x) < (a.w + b.w)/2 * 0.75 &&
+           Math.abs((a.y + a.h/2) - (b.y + b.h/2)) < (a.h + b.h)/2 * 0.75;
+  }
+
+  function spawnParticles(x, y, color){
+    for (let i=0;i<14;i++){
+      particles.push({
+        x, y,
+        vx: (Math.random()-0.5)*6,
+        vy: (Math.random()-0.5)*6 - 2,
+        life: 30 + Math.random()*20,
+        color
+      });
+    }
+  }
+
+  // ---------- Drawing ----------
+  function drawRoad(){
+    ctx.fillStyle = '#3a3f4d';
+    ctx.fillRect(ROAD_LEFT, 0, ROAD_RIGHT-ROAD_LEFT, H);
+
+    // side grass/edge
+    ctx.fillStyle = '#1c6b32';
+    ctx.fillRect(0,0, ROAD_LEFT, H);
+    ctx.fillRect(ROAD_RIGHT, 0, W-ROAD_RIGHT, H);
+
+    // road edge stripes
+    ctx.fillStyle = '#ffd94a';
+    ctx.fillRect(ROAD_LEFT-4, 0, 4, H);
+    ctx.fillRect(ROAD_RIGHT, 0, 4, H);
+
+    // lane dashes
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([26, 24]);
+    for (let i=1;i<LANES;i++){
+      const x = ROAD_LEFT + LANE_W*i;
+      ctx.beginPath();
+      ctx.lineDashOffset = -roadOffset;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  function drawCar(x, y, w, h, color, isPlayer){
+    ctx.save();
+    ctx.translate(x, y);
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath();
+    ctx.ellipse(0, h/2+6, w/2*0.9, 8, 0, 0, Math.PI*2);
+    ctx.fill();
+
+    // body
+    ctx.fillStyle = color;
+    roundRect(-w/2, -h/2, w, h, w*0.22);
+    ctx.fill();
+
+    // windows
+    ctx.fillStyle = 'rgba(20,25,40,0.85)';
+    roundRect(-w/2*0.62, -h/2*0.55, w*0.62, h*0.32, w*0.12);
+    ctx.fill();
+    roundRect(-w/2*0.62, h*0.02, w*0.62, h*0.28, w*0.12);
+    ctx.fill();
+
+    if (isPlayer){
+      ctx.fillStyle = '#fff7cc';
+      ctx.beginPath(); ctx.arc(-w*0.28, -h/2+4, 3.5, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(w*0.28, -h/2+4, 3.5, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawFuel(x,y,w,h){
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(0,h/2+5,w/2*0.8,7,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#2fae5c';
+    roundRect(-w/2, -h/2, w, h, w*0.25);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${Math.floor(w*0.5)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⛽', 0, 2);
+    ctx.restore();
+  }
+
+  function roundRect(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+
+  // ---------- Main loop ----------
+  let lastTime = 0;
+  function loop(t){
+    const dt = Math.min(33, t - lastTime);
+    lastTime = t;
+    if (running) update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  function update(dt){
+    // input
+    if (keys['ArrowLeft'] || keys['a'] || keys['A'] || leftHeld){
+      if (laneChangeCooldown <= 0){ moveLeft(); laneChangeCooldown = 12; }
+    }
+    if (keys['ArrowRight'] || keys['d'] || keys['D'] || rightHeld){
+      if (laneChangeCooldown <= 0){ moveRight(); laneChangeCooldown = 12; }
+    }
+    if (laneChangeCooldown > 0) laneChangeCooldown--;
+
+    boosting = keys[' '] || keys['ArrowUp'] || keys['w'] || keys['W'] || gasHeld;
+    const targetSpeed = boosting ? baseSpeed * 1.9 : baseSpeed;
+    speed += (targetSpeed - speed) * 0.06;
+
+    // smooth lane transition
+    player.x += (player.targetX - player.x) * 0.22;
+
+    // difficulty ramp
+    baseSpeed += 0.0018;
+    spawnInterval = Math.max(26, 70 - baseSpeed*4);
+
+    roadOffset = (roadOffset + speed*2) % 50;
+
+    // spawn
+    spawnTimer++;
+    if (spawnTimer > spawnInterval){
+      spawnTimer = 0;
+      spawnObstacle();
+    }
+
+    // move obstacles
+    for (let i=obstacles.length-1;i>=0;i--){
+      const o = obstacles[i];
+      o.y += speed * 2.6;
+
+      if (rectsOverlap(player, o)){
+        if (o.type === 'fuel'){
+          score += 25;
+          spawnParticles(o.x, o.y, '#4ade80');
+          obstacles.splice(i,1);
+          continue;
+        } else {
+          spawnParticles(player.x, player.y, '#ff5e5e');
+          endGame();
+          return;
+        }
+      }
+
+      if (o.y - o.h/2 > H) obstacles.splice(i,1);
+    }
+
+    // particles
+    for (let i=particles.length-1;i>=0;i--){
+      const p = particles[i];
+      p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life--;
+      if (p.life <= 0) particles.splice(i,1);
+    }
+
+    score += speed * 0.045;
+    updateHUD();
+  }
+
+  function render(){
+    ctx.clearRect(0,0,W,H);
+    drawRoad();
+
+    obstacles.forEach(o=>{
+      if (o.type === 'fuel') drawFuel(o.x, o.y, o.w, o.h);
+      else drawCar(o.x, o.y, o.w, o.h, o.color, false);
+    });
+
+    drawCar(player.x, player.y, player.w, player.h, '#ff3b3b', true);
+
+    particles.forEach(p=>{
+      ctx.globalAlpha = Math.max(0, p.life/40);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3, 0, Math.PI*2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  function startGame(){
+    resetGame();
+    startScreen.classList.add('hidden');
+    gameOverScreen.classList.add('hidden');
+    running = true;
+  }
+
+  function endGame(){
+    running = false;
+    if (score > best){
+      best = Math.floor(score);
+      localStorage.setItem('turboDashBest', best);
+    }
+    bestEl.textContent = 'Best: ' + best;
+    finalScoreText.textContent = 'Score: ' + Math.floor(score) + '   •   Best: ' + best;
+    gameOverScreen.classList.remove('hidden');
+  }
+
+  startBtn.addEventListener('click', startGame);
+  restartBtn.addEventListener('click', startGame);
+
+  window.addEventListener('resize', ()=>{
+    resize();
+    initPlayer();
+  });
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
